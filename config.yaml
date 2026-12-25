@@ -8,6 +8,4 @@ ui:
   host: "0.0.0.0"
   
 plot:
-  limit: 100
   figsize: [12, 5]
-  update_every: 1

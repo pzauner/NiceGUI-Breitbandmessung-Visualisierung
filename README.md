@@ -19,7 +19,7 @@ Weitere Screenshots & Features:
 
 ```bash
 # Abhängigkeiten installieren
-uv sync
+uv sync --frozen
 
 # Anwendung starten (lokal)
 uv run main.py
@@ -44,9 +44,7 @@ ui:
   host: "0.0.0.0"
 
 plot:
-  limit: 100
   figsize: [12, 5]
-  update_every: 1
 ```
 
 ### CSV-Format
@@ -77,7 +75,6 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Systemabhängigkeiten für matplotlib/reportlab
 RUN apt-get update && apt-get install -y \
     build-essential \
     libfreetype6-dev \
@@ -85,21 +82,22 @@ RUN apt-get update && apt-get install -y \
     libjpeg-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Projektdateien
-COPY pyproject.toml /app/
+COPY pyproject.toml uv.lock /app/
+
+RUN pip install --no-cache-dir uv && \
+    uv sync --frozen --no-dev --no-install-project
+
 COPY README.md /app/
-COPY main.py /app/
+COPY main.py measurements.py reports.py rendering.py /app/
 COPY config.yaml /app/
 
-# Python-Dependencies installieren
-RUN pip install --no-cache-dir uv && \
-    uv pip install --system .
+ENV PATH="/app/.venv/bin:$PATH"
 
-# Exponierter Port (entsprechend config.yaml ui.port)
 EXPOSE 9191
 
-# Startkommando
 CMD ["python", "main.py"]
+
+
 ```
 
 Hinweis: Falls du zusätzliche Dateien/Ordner (z. B. `sample/`) nutzt, ergänze entsprechende COPY-Zeilen.
@@ -140,34 +138,6 @@ Variante A (empfohlen): Repository klonen und starten
 git clone https://github.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung.git
 cd NiceGUI-Breitbandmessung-Visualisierung
 # Optional: config.yaml anpassen
-docker compose up -d --build
-```
-
-Variante B: Einzelne Dateien per curl/wget laden und starten (benötigt Dockerfile & Quellcode)
-
-```bash
-# Projektverzeichnis anlegen
-mkdir -p NiceGUI-Breitbandmessung-Visualisierung && cd $_
-
-# docker-compose & Dockerfile & Konfiguration laden
-curl -fsSL -o docker-compose.yml \
-  https://raw.githubusercontent.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung/main/docker-compose.yml
-curl -fsSL -o Dockerfile \
-  https://raw.githubusercontent.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung/main/Dockerfile
-curl -fsSL -o config.yaml \
-  https://raw.githubusercontent.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung/main/config.yaml
-
-# Quellcode (main.py, pyproject.toml) laden
-curl -fsSL -o main.py \
-  https://raw.githubusercontent.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung/main/main.py
-curl -fsSL -o pyproject.toml \
-  https://raw.githubusercontent.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung/main/pyproject.toml
-
-# Optional: README für Referenz
-curl -fsSL -o README.md \
-  https://raw.githubusercontent.com/pzauner/NiceGUI-Breitbandmessung-Visualisierung/main/README.md
-
-# Starten
 docker compose up -d --build
 ```
 
@@ -221,3 +191,34 @@ def index():
 
 ui.run(host='0.0.0.0', port=9191, title='Breitbandmessung Visualisierung')
 ```
+
+## Performance und Prüfungen
+
+Die Anwendung hält einen gemeinsamen Datenbestand und getrennte Filter/Auswahlen pro Browser-Tab.
+Beim Neuladen werden nur neue oder geänderte CSV-Dateien erneut geparst; gelöschte Dateien entfallen.
+Ungültige Zeilen und nicht lesbare Dateien werden in der Oberfläche gezählt.
+
+Diagramme und Exporte entstehen in zwei getrennten Prozessen mit jeweils einem Worker.
+Dadurch verzögert auch ein großer PDF-Export keine Diagrammaktualisierungen.
+Das Diagramm verwendet PNG und behält alle Messpunkte; bei größeren Reihen entfallen nur die einzelnen Punktsymbole.
+Statistiken, Tabellen und Exporte verwenden immer die vollständigen gewählten Daten.
+Schnelle Auswahlwechsel verwerfen veraltete Render-Ergebnisse.
+
+Die Bibliotheksversionen für Docker werden aus `uv.lock` installiert; der Produktionsserver startet ohne Auto-Reload.
+
+```bash
+uv sync --frozen --extra dev
+uv run --frozen python -m pytest -q
+uv run --frozen python -m compileall -q main.py measurements.py reports.py rendering.py
+```
+
+Für die PDF-Inhaltsprüfung wird `pdftotext` aus Poppler benötigt (unter Debian/Fedora: `poppler-utils`).
+Messwerte und Grenzen der Performance-Prüfung stehen in [docs/performance.md](docs/performance.md).
+
+Die optionale Browserprüfung läuft gegen eine gestartete Instanz und benötigt Chromium:
+
+```bash
+BREITBAND_TEST_URL=http://localhost:9191 uv run --with playwright python -m tools.browser_smoke
+```
+
+Ein vorhandenes Chromium kann über `BROWSER_EXECUTABLE=/absoluter/pfad/zu/chromium` gewählt werden.
